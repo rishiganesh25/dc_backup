@@ -1,0 +1,55 @@
+name: Sync Data Cloud Assets
+
+on:
+  schedule:
+    - cron: "0 0 * * *"   # daily at midnight UTC
+  workflow_dispatch:        # allow manual trigger from the Actions tab
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run sync
+        env:
+          SF_CLIENT_ID: ${{ secrets.SF_CLIENT_ID }}
+          SF_CLIENT_SECRET: ${{ secrets.SF_CLIENT_SECRET }}
+          SF_LOGIN_URL: ${{ secrets.SF_LOGIN_URL || 'https://login.salesforce.com' }}
+          SF_API_VERSION: ${{ vars.SF_API_VERSION || '62.0' }}
+        run: python scripts/sync_dc_assets.py
+
+      - name: Commit changes
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          git add dc-content/
+
+          # Exit cleanly if there is nothing to commit
+          if git diff --cached --quiet; then
+            echo "No changes detected — skipping commit."
+            exit 0
+          fi
+
+          # Use the commit message written by the sync script
+          COMMIT_MSG=$(cat dc-content/.commit-summary 2>/dev/null || echo "chore: sync Data Cloud assets")
+          git commit -m "$COMMIT_MSG"
+          git push
